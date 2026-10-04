@@ -13,7 +13,10 @@ if (isset($_SESSION['user_id'])) {
 
     $count_query = mysqli_query(
         $conn,
-        "SELECT SUM(quantity) AS total FROM cart WHERE user_id = $user_id"
+        "SELECT SUM(ci.quantity) AS total
+         FROM cart c
+         JOIN cart_item ci ON c.id = ci.cart_id
+         WHERE c.user_id = $user_id"
     );
 
     if ($count_query) {
@@ -31,7 +34,7 @@ if (isset($_SESSION['user_id'])) {
 // Get food
 $result = mysqli_query(
     $conn,
-    "SELECT food.*, category.name AS category_name
+    "SELECT food.*, category.category_name AS category_name
      FROM food
      LEFT JOIN category
      ON food.category_id = category.id
@@ -182,13 +185,13 @@ $result = mysqli_query(
 
                 <img
                     src="uploads/<?php echo htmlspecialchars($row['image']); ?>"
-                    alt="<?php echo htmlspecialchars($row['name']); ?>"
+                    alt="<?php echo htmlspecialchars($row['food_name']); ?>"
                 >
 
                 <!-- Name -->
 
                 <h3>
-                    <?php echo htmlspecialchars($row['name']); ?>
+                    <?php echo htmlspecialchars($row['food_name']); ?>
                 </h3>
 
                 <!-- Description -->
