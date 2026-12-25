@@ -16,7 +16,7 @@ session_start();
 
     <title>CraveBite | Online Food Pre-Order</title>
 
-    <link rel="stylesheet" href="css/index.css">
+    <link rel="stylesheet" href="css/indexx.css">
 
 </head>
 
