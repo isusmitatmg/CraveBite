@@ -31,6 +31,7 @@ if (isset($_POST['login'])) {
     } else {
 
         mysqli_stmt_bind_param($stmt, "s", $email);
+
         mysqli_stmt_execute($stmt);
 
         mysqli_stmt_store_result($stmt);
@@ -52,7 +53,9 @@ if (isset($_POST['login'])) {
 
             if (password_verify($password, $user_password)) {
 
-                /* STORE SESSIO */
+                session_regenerate_id(true);
+
+                /* STORE SESSION */
 
                 $_SESSION['user_id'] = $user_id;
                 $_SESSION['name'] = $user_name;
@@ -60,8 +63,7 @@ if (isset($_POST['login'])) {
 
                 mysqli_stmt_close($stmt);
 
-
-                //  MOVE GUEST CART TO USER CART
+                /* MOVE GUEST CART TO USER CART */
 
                 if (
                     isset($_SESSION['guest_cart']) &&
@@ -84,13 +86,14 @@ if (isset($_POST['login'])) {
                             $quantity = 20;
                         }
 
-                        /* Check existing cart item */
+                        /* CHECK EXISTING CART ITEM */
 
                         $check_query = "
-                            SELECT id, quantity
-                            FROM cart
-                            WHERE user_id = ?
-                            AND food_id = ?
+                            SELECT ci.id, ci.quantity
+                            FROM cart c
+                            JOIN cart_item ci ON c.id = ci.cart_id
+                            WHERE c.user_id = ?
+                            AND ci.food_id = ?
                             LIMIT 1
                         ";
 
@@ -118,7 +121,7 @@ if (isset($_POST['login'])) {
 
                             mysqli_stmt_bind_result(
                                 $check_stmt,
-                                $cart_id,
+                                $cart_item_id,
                                 $old_quantity
                             );
 
@@ -133,9 +136,11 @@ if (isset($_POST['login'])) {
 
                             mysqli_stmt_close($check_stmt);
 
+                            /* UPDATE CART ITEM */
+
                             $update_query = "
-                                UPDATE cart
-                                SET quantity = ?, added_at = NOW()
+                                UPDATE cart_item
+                                SET quantity = ?
                                 WHERE id = ?
                             ";
 
@@ -150,7 +155,7 @@ if (isset($_POST['login'])) {
                                     $update_stmt,
                                     "ii",
                                     $new_quantity,
-                                    $cart_id
+                                    $cart_item_id
                                 );
 
                                 mysqli_stmt_execute($update_stmt);
@@ -162,46 +167,77 @@ if (isset($_POST['login'])) {
 
                             mysqli_stmt_close($check_stmt);
 
-                            $insert_query = "
-                                INSERT INTO cart
-                                (
-                                    user_id,
-                                    food_id,
-                                    quantity,
-                                    added_at
-                                )
-                                VALUES (?, ?, ?, NOW())
-                            ";
+                            /* FIND THE USER'S CART, OR CREATE IT ONLY IF THEY HAVE NONE */
 
-                            $insert_stmt = mysqli_prepare(
+                            $cart_stmt = mysqli_prepare(
                                 $conn,
-                                $insert_query
+                                "SELECT id FROM cart WHERE user_id = ?"
                             );
 
-                            if ($insert_stmt) {
+                            mysqli_stmt_bind_param($cart_stmt, "i", $user_id);
+                            mysqli_stmt_execute($cart_stmt);
+
+                            $cart_row = mysqli_fetch_assoc(
+                                mysqli_stmt_get_result($cart_stmt)
+                            );
+
+                            mysqli_stmt_close($cart_stmt);
+
+                            if ($cart_row) {
+
+                                $cart_id = (int)$cart_row['id'];
+
+                            } else {
+
+                                $insert_cart_stmt = mysqli_prepare(
+                                    $conn,
+                                    "INSERT INTO cart (user_id) VALUES (?)"
+                                );
+
+                                mysqli_stmt_bind_param($insert_cart_stmt, "i", $user_id);
+                                mysqli_stmt_execute($insert_cart_stmt);
+
+                                $cart_id = mysqli_insert_id($conn);
+
+                                mysqli_stmt_close($insert_cart_stmt);
+                            }
+
+                            /* CREATE CART ITEM */
+
+                            $insert_item_query = "
+                                INSERT INTO cart_item
+                                (cart_id, food_id, quantity)
+                                VALUES (?, ?, ?)
+                            ";
+
+                            $insert_item_stmt = mysqli_prepare(
+                                $conn,
+                                $insert_item_query
+                            );
+
+                            if ($insert_item_stmt) {
 
                                 mysqli_stmt_bind_param(
-                                    $insert_stmt,
+                                    $insert_item_stmt,
                                     "iii",
-                                    $user_id,
+                                    $cart_id,
                                     $food_id,
                                     $quantity
                                 );
 
-                                mysqli_stmt_execute($insert_stmt);
+                                mysqli_stmt_execute($insert_item_stmt);
 
-                                mysqli_stmt_close($insert_stmt);
+                                mysqli_stmt_close($insert_item_stmt);
                             }
                         }
                     }
 
-                    /* Clear guest cart */
+                    /* CLEAR GUEST CART */
 
                     unset($_SESSION['guest_cart']);
                 }
 
-
-                /*  ADMIN REDIRECT */
+                /* ADMIN REDIRECT */
 
                 if ($user_role === "admin") {
 
@@ -212,26 +248,24 @@ if (isset($_POST['login'])) {
                     exit();
                 }
 
-
                 /* CHECKOUT REDIRECT */
 
                 if (
-                    isset($_SESSION['redirect_after_register']) &&
-                    !empty($_SESSION['redirect_after_register'])
+                    isset($_SESSION['redirect_after_login']) &&
+                    !empty($_SESSION['redirect_after_login'])
                 ) {
 
                     $redirect =
-                        $_SESSION['redirect_after_register'];
+                        $_SESSION['redirect_after_login'];
 
                     unset(
-                        $_SESSION['redirect_after_register']
+                        $_SESSION['redirect_after_login']
                     );
 
                     header("Location: " . $redirect);
 
                     exit();
                 }
-
 
                 /* NORMAL USER REDIRECT */
 
@@ -270,8 +304,10 @@ if (isset($_POST['login'])) {
 
     <title>Login | CraveBite</title>
 
-       <link rel="stylesheet" href="css/Login.css">
-    
+    <link
+        rel="stylesheet"
+        href="css/Login.css"
+    >
 
 </head>
 
