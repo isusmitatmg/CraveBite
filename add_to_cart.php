@@ -3,8 +3,6 @@
 session_start();
 include "config/db.php";
 
-/* Remove cart items older than 2 days */
-mysqli_query($conn, "DELETE FROM cart WHERE added_at < NOW() - INTERVAL 2 DAY");
 
 /* Only allow POST request */
 if ($_SERVER["REQUEST_METHOD"] != "POST") {
@@ -22,8 +20,8 @@ if ($food_id <= 0) {
 
 $quantity = max(1, min(20, $quantity));
 
-/* Check if food exists */
-$food_query = "SELECT id FROM food WHERE id = ?";
+/* Check if food exists and is active */
+$food_query = "SELECT id FROM food WHERE id = ? AND is_active = 1";
 $stmt = mysqli_prepare($conn, $food_query);
 
 if (!$stmt) {
@@ -43,45 +41,77 @@ if (mysqli_num_rows($food_result) == 0) {
 
 mysqli_stmt_close($stmt);
 
-/* LOGGED-IN USER*/
+/* LOGGED-IN USER */
 
 if (isset($_SESSION['user_id'])) {
 
     $user_id = (int) $_SESSION['user_id'];
 
+    /* FIND THE USER'S CART, OR CREATE IT ONLY IF THEY HAVE NONE */
+
+    $cart_stmt = mysqli_prepare(
+        $conn,
+        "SELECT id FROM cart WHERE user_id = ?"
+    );
+
+    mysqli_stmt_bind_param($cart_stmt, "i", $user_id);
+    mysqli_stmt_execute($cart_stmt);
+
+    $cart_row = mysqli_fetch_assoc(mysqli_stmt_get_result($cart_stmt));
+
+    mysqli_stmt_close($cart_stmt);
+
+    if ($cart_row) {
+
+        $cart_id = (int) $cart_row['id'];
+
+    } else {
+
+        $insert_cart_stmt = mysqli_prepare(
+            $conn,
+            "INSERT INTO cart (user_id) VALUES (?)"
+        );
+
+        mysqli_stmt_bind_param($insert_cart_stmt, "i", $user_id);
+        mysqli_stmt_execute($insert_cart_stmt);
+
+        $cart_id = mysqli_insert_id($conn);
+
+        mysqli_stmt_close($insert_cart_stmt);
+    }
+
+    /* IS THIS FOOD ALREADY IN THE CART? */
+
     $check_query = "SELECT id, quantity
-                    FROM cart
-                    WHERE user_id = ?
+                    FROM cart_item
+                    WHERE cart_id = ?
                     AND food_id = ?";
 
     $stmt = mysqli_prepare($conn, $check_query);
 
-    mysqli_stmt_bind_param($stmt, "ii", $user_id, $food_id);
+    mysqli_stmt_bind_param($stmt, "ii", $cart_id, $food_id);
     mysqli_stmt_execute($stmt);
 
     $result = mysqli_stmt_get_result($stmt);
 
     if (mysqli_num_rows($result) > 0) {
 
+        /* YES: INCREASE THE QUANTITY */
+
         $cart_item = mysqli_fetch_assoc($result);
 
         $new_quantity = min($cart_item['quantity'] + $quantity, 20);
 
-        /* Reset the 2-day timer */
-
-        $update_query = "UPDATE cart
-                         SET quantity = ?, added_at = NOW()
-                         WHERE user_id = ?
-                         AND food_id = ?";
-
-        $update_stmt = mysqli_prepare($conn, $update_query);
+        $update_stmt = mysqli_prepare(
+            $conn,
+            "UPDATE cart_item SET quantity = ? WHERE id = ?"
+        );
 
         mysqli_stmt_bind_param(
             $update_stmt,
-            "iii",
+            "ii",
             $new_quantity,
-            $user_id,
-            $food_id
+            $cart_item['id']
         );
 
         mysqli_stmt_execute($update_stmt);
@@ -89,18 +119,18 @@ if (isset($_SESSION['user_id'])) {
 
     } else {
 
-        /* added_at uses CURRENT_TIMESTAMP automatically */
+        /* NO: ADD IT AS A NEW CART ITEM */
 
-        $insert_query = "INSERT INTO cart
-                         (user_id, food_id, quantity)
-                         VALUES (?, ?, ?)";
-
-        $insert_stmt = mysqli_prepare($conn, $insert_query);
+        $insert_stmt = mysqli_prepare(
+            $conn,
+            "INSERT INTO cart_item (cart_id, food_id, quantity)
+             VALUES (?, ?, ?)"
+        );
 
         mysqli_stmt_bind_param(
             $insert_stmt,
             "iii",
-            $user_id,
+            $cart_id,
             $food_id,
             $quantity
         );
@@ -113,7 +143,7 @@ if (isset($_SESSION['user_id'])) {
 
 }
 
-/*  GUEST USER\ */
+/* GUEST USER */
 
 else {
 
@@ -135,7 +165,7 @@ else {
 
 }
 
-/* AJAX REQUEST*/
+/* AJAX REQUEST */
 
 if (
     isset($_SERVER['HTTP_X_REQUESTED_WITH']) &&
@@ -149,5 +179,3 @@ if (
 
 header("Location: menu.php");
 exit();
-
-?>
