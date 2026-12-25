@@ -180,7 +180,7 @@ $result = mysqli_stmt_get_result($stmt);
 
                     $item_sql =
                         "SELECT
-                            food.name,
+                            food.food_name AS name,
                             food.image,
                             order_items.quantity,
                             order_items.price
