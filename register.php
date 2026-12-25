@@ -138,7 +138,7 @@ if (isset($_POST['register'])) {
 
     <link
         rel="stylesheet"
-        href="css/register.css"
+        href="css/Register.css"
     >
 
 </head>
