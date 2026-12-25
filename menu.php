@@ -1,3 +1,4 @@
+
 <?php
 
 session_start();
@@ -11,46 +12,59 @@ if (isset($_SESSION['user_id'])) {
 
     $user_id = (int)$_SESSION['user_id'];
 
-    $count_query = mysqli_query(
+    $count_stmt = mysqli_prepare(
         $conn,
-        "SELECT SUM(ci.quantity) AS total
+        "SELECT COALESCE(SUM(ci.quantity), 0) AS total
          FROM cart c
          JOIN cart_item ci ON c.id = ci.cart_id
-         WHERE c.user_id = $user_id"
+         WHERE c.user_id = ?"
     );
 
-    if ($count_query) {
+    if ($count_stmt) {
 
-        $count = mysqli_fetch_assoc($count_query);
+        mysqli_stmt_bind_param($count_stmt, "i", $user_id);
+        mysqli_stmt_execute($count_stmt);
+
+        $count = mysqli_fetch_assoc(mysqli_stmt_get_result($count_stmt));
 
         $cart_count = (int)($count['total'] ?? 0);
+
+        mysqli_stmt_close($count_stmt);
     }
 
-} elseif (isset($_SESSION['guest_cart'])) {
+} elseif (!empty($_SESSION['guest_cart'])) {
 
-    $cart_count = array_sum($_SESSION['guest_cart']);
+    $cart_count = (int)array_sum($_SESSION['guest_cart']);
 }
 
-// Get food
+// Get food (only active items)
 $result = mysqli_query(
     $conn,
-    "SELECT food.*, category.category_name AS category_name
+    "SELECT
+        food.id,
+        food.food_name,
+        food.description,
+        food.price,
+        food.image,
+        category.category_name
      FROM food
-     LEFT JOIN category
-     ON food.category_id = category.id
+     LEFT JOIN category ON food.category_id = category.id
+     WHERE food.is_active = 1
      ORDER BY food.id DESC"
 );
+
+if (!$result) {
+    die("Menu query failed: " . mysqli_error($conn));
+}
 
 ?>
 
 <!DOCTYPE html>
-
 <html lang="en">
 
 <head>
 
     <meta charset="UTF-8">
-
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>Food Menu | CraveBite</title>
@@ -60,8 +74,6 @@ $result = mysqli_query(
 </head>
 
 <body>
-
-<!-- Navigation -->
 
 <header>
 
@@ -73,32 +85,14 @@ $result = mysqli_query(
 
         <ul class="nav-links">
 
-            <li>
-                <a href="index.php">
-                    Home
-                </a>
-            </li>
-
-            <li>
-                <a href="menu.php">
-                    Menu
-                </a>
-            </li>
+            <li><a href="index.php">Home</a></li>
+            <li><a href="menu.php">Menu</a></li>
 
             <?php if (isset($_SESSION['user_id'])): ?>
-
-                <li>
-                    <a href="user/my_order.php">
-                        My Orders
-                    </a>
-                </li>
-
+                <li><a href="user/my_order.php">My Orders</a></li>
             <?php endif; ?>
 
-            <!-- Cart -->
-
             <li>
-
                 <a href="cart.php" class="cart-link">
 
                     Cart 🛒
@@ -106,51 +100,22 @@ $result = mysqli_query(
                     <span
                         id="cart-badge"
                         class="cart-badge"
-
-                        <?php
-
-                        if ($cart_count == 0) {
-
-                            echo 'style="display:none;"';
-
-                        }
-
-                        ?>
+                        <?php echo $cart_count == 0 ? 'style="display:none;"' : ''; ?>
                     >
-
                         <?php echo $cart_count; ?>
-
                     </span>
 
                 </a>
-
             </li>
 
             <?php if (isset($_SESSION['user_id'])): ?>
 
-                <!-- Logged in -->
-
-                <li>
-                    <a href="logout.php">
-                        Logout
-                    </a>
-                </li>
+                <li><a href="logout.php">Logout</a></li>
 
             <?php else: ?>
 
-                <!-- Guest -->
-
-                <li>
-                    <a href="login.php">
-                        Login
-                    </a>
-                </li>
-
-                <li>
-                    <a href="register.php">
-                        Register
-                    </a>
-                </li>
+                <li><a href="login.php">Login</a></li>
+                <li><a href="register.php">Register</a></li>
 
             <?php endif; ?>
 
@@ -160,14 +125,9 @@ $result = mysqli_query(
 
 </header>
 
-
-<!-- Food menu -->
-
 <section class="popular">
 
-    <h2>
-        Our Menu
-    </h2>
+    <h2>Our Menu</h2>
 
     <p class="section-subtitle">
         Choose your favorite food and add it to your cart.
@@ -181,80 +141,52 @@ $result = mysqli_query(
 
             <div class="food-card">
 
-                <!-- Image -->
-
                 <img
-                    src="uploads/<?php echo htmlspecialchars($row['image']); ?>"
+                    src="uploads/<?php echo htmlspecialchars($row['image'] ?? ''); ?>"
                     alt="<?php echo htmlspecialchars($row['food_name']); ?>"
                 >
-
-                <!-- Name -->
 
                 <h3>
                     <?php echo htmlspecialchars($row['food_name']); ?>
                 </h3>
 
-                <!-- Description -->
-
-                <p>
-                    <?php echo htmlspecialchars($row['description']); ?>
+                <p class="food-description">
+                    <?php echo htmlspecialchars($row['description'] ?? ''); ?>
                 </p>
-
-                <!-- Category -->
 
                 <p class="category-name">
-
                     Category:
-
-                    <?php
-
-                    echo htmlspecialchars(
-                        $row['category_name'] ?? 'Uncategorized'
-                    );
-
-                    ?>
-
+                    <?php echo htmlspecialchars($row['category_name'] ?? 'Uncategorized'); ?>
                 </p>
-
-                <!-- Price -->
 
                 <p class="food-price">
-
                     <br>
-
                     <strong>
-                        Rs. <?php echo number_format($row['price'], 2); ?>
+                        Rs. <?php echo number_format((float)$row['price'], 2); ?>
                     </strong>
-
                 </p>
 
-                <!-- Add to cart -->
-
-                <form
-                    class="add-cart-form"
-                    method="POST"
-                >
+                <form class="add-cart-form" method="POST">
 
                     <input
                         type="hidden"
                         name="food_id"
-                        value="<?php echo $row['id']; ?>"
+                        value="<?php echo (int)$row['id']; ?>"
                     >
-
-                    <!-- Quantity -->
 
                     <div class="quantity-box">
 
                         <button
                             type="button"
-                            onclick="decreaseQuantity(<?php echo $row['id']; ?>)"
+                            class="quantity-btn"
+                            onclick="changeQuantity(<?php echo (int)$row['id']; ?>, -1)"
                         >
                             −
                         </button>
 
                         <input
                             type="number"
-                            id="quantity-<?php echo $row['id']; ?>"
+                            id="quantity-<?php echo (int)$row['id']; ?>"
                             name="quantity"
                             value="1"
                             min="1"
@@ -263,19 +195,15 @@ $result = mysqli_query(
 
                         <button
                             type="button"
-                            onclick="increaseQuantity(<?php echo $row['id']; ?>)"
+                            class="quantity-btn"
+                            onclick="changeQuantity(<?php echo (int)$row['id']; ?>, 1)"
                         >
                             +
                         </button>
 
                     </div>
 
-                    <!-- Add button -->
-
-                    <button
-                        type="submit"
-                        class="main-btn"
-                    >
+                    <button type="submit" class="main-btn">
                         Add to Cart
                     </button>
 
@@ -289,134 +217,71 @@ $result = mysqli_query(
 
 </section>
 
-
 <script>
 
-// Increase quantity
+function changeQuantity(id, step) {
 
-function increaseQuantity(id) {
+    const input = document.getElementById("quantity-" + id);
 
-    let input = document.getElementById("quantity-" + id);
+    const current = parseInt(input.value) || 1;
 
-    let current = parseInt(input.value) || 1;
-
-    if (current < 20) {
-
-        input.value = current + 1;
-
-    }
-
+    input.value = Math.min(20, Math.max(1, current + step));
 }
 
+document.querySelectorAll(".add-cart-form").forEach(function (form) {
 
-// Decrease quantity
-
-function decreaseQuantity(id) {
-
-    let input = document.getElementById("quantity-" + id);
-
-    let current = parseInt(input.value) || 1;
-
-    if (current > 1) {
-
-        input.value = current - 1;
-
-    }
-
-}
-
-
-// Add to cart
-
-document.querySelectorAll(".add-cart-form").forEach(function(form) {
-
-    form.addEventListener("submit", function(e) {
+    form.addEventListener("submit", function (e) {
 
         e.preventDefault();
 
-        let quantityInput =
-            form.querySelector('input[name="quantity"]');
+        const quantityInput = form.querySelector('input[name="quantity"]');
+        const button = form.querySelector(".main-btn");
 
-        let qty =
-            parseInt(quantityInput.value) || 1;
+        let qty = Math.min(20, Math.max(1, parseInt(quantityInput.value) || 1));
 
+        quantityInput.value = qty;
 
-        // Keep quantity between 1 and 20
-
-        if (qty < 1) {
-
-            qty = 1;
-
-            quantityInput.value = 1;
-
-        }
-
-        if (qty > 20) {
-
-            qty = 20;
-
-            quantityInput.value = 20;
-
-        }
-
-
-        // Send cart request
+        button.disabled = true;
 
         fetch("add_to_cart.php", {
-
             method: "POST",
-
-            headers: {
-
-                "X-Requested-With": "XMLHttpRequest"
-
-            },
-
+            headers: { "X-Requested-With": "XMLHttpRequest" },
             body: new FormData(form)
-
         })
-
-        .then(function(response) {
+        .then(function (response) {
 
             if (!response.ok) {
-
                 throw new Error("Failed to add item to cart");
-
             }
 
-            return response.text();
+            const badge = document.getElementById("cart-badge");
 
-        })
-
-        .then(function() {
-
-            // Update cart badge
-
-            let badge =
-                document.getElementById("cart-badge");
-
-            let current =
-                parseInt(badge.textContent) || 0;
-
-            badge.textContent =
-                current + qty;
-
+            badge.textContent = (parseInt(badge.textContent) || 0) + qty;
             badge.style.display = "flex";
 
-        })
+            button.textContent = "Added ✓";
 
-        .catch(function(error) {
+            setTimeout(function () {
+                button.textContent = "Add to Cart";
+            }, 1200);
+        })
+        .catch(function (error) {
 
             console.error(error);
 
+            button.textContent = "Try again";
+
+            setTimeout(function () {
+                button.textContent = "Add to Cart";
+            }, 1500);
+        })
+        .finally(function () {
+            button.disabled = false;
         });
-
     });
-
 });
 
 </script>
 
 </body>
-
 </html>
